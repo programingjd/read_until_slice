@@ -55,16 +55,20 @@ pub(crate) fn read_until_slice_internal<R: AsyncBufRead + ?Sized>(
         return Poll::Ready(Ok(0));
     };
     loop {
-        // This returns when the reader is pending, so a partial match can't be tracked in a local
-        // variable. It is derived from `buf` and `read` instead, which are kept between polls.
-        let available = ready!(reader.as_mut().poll_fill_buf(cx))?;
-        let found = memchr(last, available);
-        let used = found.map_or(available.len(), |i| i + 1);
-        buf.extend_from_slice(&available[..used]);
+        let (done, used) = {
+            let available = ready!(reader.as_mut().poll_fill_buf(cx))?;
+            if let Some(i) = memchr(last, available) {
+                buf.extend_from_slice(&available[..=i]);
+                // Only match the bytes appended since the first poll, not the initial content.
+                let start = buf.len() - (*read + i + 1);
+                (buf[start..].ends_with(delimiter), i + 1)
+            } else {
+                buf.extend_from_slice(available);
+                (false, available.len())
+            }
+        };
         reader.as_mut().consume(used);
         *read += used;
-        // Only look at the bytes that were appended, because `buf` might not have been empty.
-        let done = found.is_some() && buf[buf.len() - *read..].ends_with(delimiter);
         if done || used == 0 {
             return Poll::Ready(Ok(mem::replace(read, 0)));
         }
