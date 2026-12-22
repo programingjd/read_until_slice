@@ -1,3 +1,4 @@
+use memchr::memchr;
 use pin_project_lite::pin_project;
 use std::future::Future;
 use std::io;
@@ -68,11 +69,6 @@ pub(crate) fn read_until_slice_internal<R: AsyncBufRead + ?Sized>(
             return Poll::Ready(Ok(mem::replace(read, 0)));
         }
     }
-}
-
-/// Returns the index of the first occurrence of the `needle` in the `haystack`.
-fn memchr(needle: u8, haystack: &[u8]) -> Option<usize> {
-    haystack.iter().position(|&b| b == needle)
 }
 
 impl<R: AsyncBufRead + ?Sized + Unpin> Future for ReadUntilSlice<'_, '_, R> {
