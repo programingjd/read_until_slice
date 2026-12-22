@@ -1,6 +1,6 @@
 [package]
 name = "read_until_slice"
-version = "0.1.20"
+version = "0.1.21"
 edition = "2024"
 authors = ["Jerome David <programingjd@gmail.com>"]
 categories = ["asynchronous"]
@@ -12,7 +12,7 @@ include = [
     "Cargo.toml", "src", "tests", "examples", "LICENSE", "README.md"
 ]
 [dependencies.tokio]
-version = "1.54"
+version = "1.55"
 default-features = false
 features = ["io-util"]
 
@@ -22,9 +22,9 @@ default-features = false
 features = []
 
 [dev-dependencies.tokio]
-version = "1.54"
+version = "1.55"
 default-features = false
-features = ["macros", "rt", "net"]
+features = ["macros", "rt", "net", "time"]
 [dev-dependencies.tokio-test]
 version = "0.4"
 

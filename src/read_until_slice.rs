@@ -49,45 +49,30 @@ pub(crate) fn read_until_slice_internal<R: AsyncBufRead + ?Sized>(
     buf: &mut Vec<u8>,
     read: &mut usize,
 ) -> Poll<io::Result<usize>> {
-    let mut match_len = 0_usize;
+    // An empty delimiter matches immediately, without reading anything.
+    let Some(&last) = delimiter.last() else {
+        return Poll::Ready(Ok(0));
+    };
     loop {
-        let (done, used) = {
-            let available = ready!(reader.as_mut().poll_fill_buf(cx))?;
-            if let Some(i) = memchr(delimiter, available, &mut match_len) {
-                buf.extend_from_slice(&available[..i]);
-                (true, i)
-            } else {
-                buf.extend_from_slice(available);
-                (false, available.len())
-            }
-        };
+        // This returns when the reader is pending, so a partial match can't be tracked in a local
+        // variable. It is derived from `buf` and `read` instead, which are kept between polls.
+        let available = ready!(reader.as_mut().poll_fill_buf(cx))?;
+        let found = memchr(last, available);
+        let used = found.map_or(available.len(), |i| i + 1);
+        buf.extend_from_slice(&available[..used]);
         reader.as_mut().consume(used);
         *read += used;
+        // Only look at the bytes that were appended, because `buf` might not have been empty.
+        let done = found.is_some() && buf[buf.len() - *read..].ends_with(delimiter);
         if done || used == 0 {
             return Poll::Ready(Ok(mem::replace(read, 0)));
         }
     }
 }
 
-/// Returns the first index matching the `needle` in the `haystack`. `match_len` specifies how
-/// many bytes from the needle were already matched during the previous lookup.
-/// If we reach the end of the `haystack` with a partial match, then this is a partial match,
-/// and we update the `match_len` value accordingly, even though we still return `None`.
-pub fn memchr(needle: &[u8], haystack: &[u8], match_len: &mut usize) -> Option<usize> {
-    let haystack_len = haystack.len();
-    let needle_len = needle.len();
-    #[allow(clippy::needless_range_loop)]
-    for i in 0..haystack_len {
-        if haystack[i] == needle[*match_len] {
-            *match_len += 1;
-            if *match_len == needle_len {
-                return Some(i + 1);
-            }
-        } else if *match_len > 0 {
-            *match_len = 0;
-        }
-    }
-    None
+/// Returns the index of the first occurrence of the `needle` in the `haystack`.
+fn memchr(needle: u8, haystack: &[u8]) -> Option<usize> {
+    haystack.iter().position(|&b| b == needle)
 }
 
 impl<R: AsyncBufRead + ?Sized + Unpin> Future for ReadUntilSlice<'_, '_, R> {

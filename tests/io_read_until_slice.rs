@@ -1,5 +1,6 @@
 use read_until_slice::AsyncBufReadUntilSliceExt;
 use std::io::{Error, ErrorKind};
+use std::time::Duration;
 use tokio::io::BufReader;
 use tokio_test::assert_ok;
 use tokio_test::io::Builder;
@@ -198,4 +199,87 @@ async fn read_until_slice_split_delimiter() {
     let bytes = read.read_until_slice(b"\r\n", &mut chunk).await.unwrap();
     assert_eq!(bytes, b"Some\rOther\nValue".len());
     assert_eq!(chunk, b"FooSome\rOther\nValue");
+}
+
+#[tokio::test]
+async fn read_until_slice_delimiter_split_by_pending() {
+    let mock = Builder::new()
+        .read(b"Some\r")
+        .wait(Duration::from_millis(10))
+        .read(b"\nOther\r\n")
+        .build();
+
+    let mut read = BufReader::new(mock);
+
+    let mut chunk = b"Foo".to_vec();
+    let bytes = read.read_until_slice(b"\r\n", &mut chunk).await.unwrap();
+    assert_eq!(bytes, b"Some\r\n".len());
+    assert_eq!(chunk, b"FooSome\r\n");
+
+    chunk.clear();
+    let bytes = read.read_until_slice(b"\r\n", &mut chunk).await.unwrap();
+    assert_eq!(bytes, b"Other\r\n".len());
+    assert_eq!(chunk, b"Other\r\n");
+}
+
+#[tokio::test]
+async fn read_until_slice_delimiter_split_by_multiple_pending() {
+    let mock = Builder::new()
+        .read(b"Some\r")
+        .wait(Duration::from_millis(10))
+        .read(b"\n")
+        .wait(Duration::from_millis(10))
+        .read(b"\r")
+        .wait(Duration::from_millis(10))
+        .read(b"\nOther")
+        .build();
+
+    let mut read = BufReader::new(mock);
+
+    let mut chunk = vec![];
+    let bytes = read
+        .read_until_slice(b"\r\n\r\n", &mut chunk)
+        .await
+        .unwrap();
+    assert_eq!(bytes, b"Some\r\n\r\n".len());
+    assert_eq!(chunk, b"Some\r\n\r\n");
+}
+
+#[tokio::test]
+async fn read_until_slice_repeated_delimiter_prefix() {
+    let mut buf = vec![];
+    let mut rd: &[u8] = b"Some\r\r\nOther";
+
+    let n = assert_ok!(rd.read_until_slice(b"\r\n", &mut buf).await);
+    assert_eq!(n, b"Some\r\r\n".len());
+    assert_eq!(buf, b"Some\r\r\n");
+
+    buf.clear();
+    let mut rd: &[u8] = b"ababacOther";
+    let n = assert_ok!(rd.read_until_slice(b"abac", &mut buf).await);
+    assert_eq!(n, b"ababac".len());
+    assert_eq!(buf, b"ababac");
+}
+
+#[tokio::test]
+async fn read_until_slice_ignores_existing_buffer_content() {
+    // The end of the existing content and the start of the data
+    // should not be considered a match when put together.
+    let mut buf = b"Foo\r".to_vec();
+    let mut rd: &[u8] = b"\nSome\r\nOther";
+
+    let n = assert_ok!(rd.read_until_slice(b"\r\n", &mut buf).await);
+    assert_eq!(n, b"\nSome\r\n".len());
+    assert_eq!(buf, b"Foo\r\nSome\r\n");
+}
+
+#[tokio::test]
+async fn read_until_slice_empty_delimiter() {
+    let mut buf = b"Foo".to_vec();
+    let mut rd: &[u8] = b"Some";
+
+    let n = assert_ok!(rd.read_until_slice(b"", &mut buf).await);
+    assert_eq!(n, 0);
+    assert_eq!(buf, b"Foo");
+    assert_eq!(rd, b"Some");
 }
